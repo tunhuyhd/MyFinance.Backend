@@ -14,16 +14,18 @@ public class GetBudgetsQueryHandler(
 {
     public async Task<List<BudgetDto>> Handle(GetBudgetsQuery request, CancellationToken cancellationToken)
     {
-        var budgets = await context.Budgets
+        var from = new DateTime(request.Year, request.Month, 1);
+        var to = from.AddMonths(1);
+        var budgets = await context.Budgets.AsNoTracking()
             .Include(b => b.Category)
             .Where(b => b.UserId == currentUser.UserId && b.Month == request.Month && b.Year == request.Year)
             .Select(b => new
             {
                 Budget = b,
                 SpentAmount = context.Transactions
-                    .Where(t => t.AccountId != null && t.CategoryId == b.CategoryId 
-                           && t.TransactionDate.Month == request.Month 
-                           && t.TransactionDate.Year == request.Year 
+                    .Where(t => t.UserId == currentUser.UserId && t.CategoryId == b.CategoryId
+                           && t.TransactionDate >= from
+                           && t.TransactionDate < to
                            && t.Type == Domain.Enums.TransactionType.Expense)
                     .Sum(t => (decimal?)t.Amount) ?? 0m
             })

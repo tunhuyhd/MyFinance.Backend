@@ -40,7 +40,7 @@ public class CreateBudgetCommandHandler(
 
         // Real-time calculation of SpentAmount from Transactions
         var spentAmount = await context.Transactions
-            .Where(t => t.AccountId != null && t.CategoryId == budget.CategoryId 
+            .Where(t => t.UserId == budget.UserId && t.CategoryId == budget.CategoryId 
                    && t.TransactionDate.Month == budget.Month 
                    && t.TransactionDate.Year == budget.Year 
                    && t.Type == Domain.Enums.TransactionType.Expense)
@@ -75,7 +75,7 @@ public class UpdateBudgetCommandHandler(
         
         // Real-time calculation of SpentAmount from Transactions
         var spentAmount = await context.Transactions
-            .Where(t => t.AccountId != null && t.CategoryId == budget.CategoryId 
+            .Where(t => t.UserId == budget.UserId && t.CategoryId == budget.CategoryId 
                    && t.TransactionDate.Month == budget.Month 
                    && t.TransactionDate.Year == budget.Year 
                    && t.Type == Domain.Enums.TransactionType.Expense)

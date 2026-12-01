@@ -30,7 +30,7 @@ public class GetDashboardSummaryQueryHandler(
     {
         var userId = currentUser.UserId!.Value;
         var from = new DateTime(request.Year, request.Month, 1);
-        var to = from.AddMonths(1).AddDays(-1);
+        var to = from.AddMonths(1);
 
         // Total balance across all accounts
         var totalBalance = await context.Accounts
@@ -38,37 +38,38 @@ public class GetDashboardSummaryQueryHandler(
             .SumAsync(a => a.Balance, cancellationToken);
 
         // Monthly income/expense
-        var monthTransactions = await context.Transactions
-            .Include(t => t.Category)
-            .Where(t => t.UserId == userId && t.TransactionDate >= from && t.TransactionDate <= to)
-            .ToListAsync(cancellationToken);
+        var monthTransactions = context.Transactions
+            .Where(t => t.UserId == userId && t.TransactionDate >= from && t.TransactionDate < to);
 
-        var totalIncome = monthTransactions.Where(t => t.Type == TransactionType.Income).Sum(t => t.Amount);
-        var totalExpense = monthTransactions.Where(t => t.Type == TransactionType.Expense).Sum(t => t.Amount);
+        var totalIncome = await monthTransactions.Where(t => t.Type == TransactionType.Income).SumAsync(t => t.Amount, cancellationToken);
+        var totalExpense = await monthTransactions.Where(t => t.Type == TransactionType.Expense).SumAsync(t => t.Amount, cancellationToken);
 
         // Top expense categories
-        var expenseByCategory = monthTransactions
+        var expenseByCategory = await monthTransactions
             .Where(t => t.Type == TransactionType.Expense && t.Category != null)
             .GroupBy(t => new { t.Category!.Name, t.Category.Color, t.Category.Icon })
             .Select(g => new { g.Key.Name, g.Key.Color, g.Key.Icon, Total = g.Sum(x => x.Amount) })
             .OrderByDescending(x => x.Total)
             .Take(5)
-            .ToList();
+            .ToListAsync(cancellationToken);
 
         var topCategories = expenseByCategory.Select(c => new CategorySummaryDto(
             c.Name, c.Color, c.Icon, c.Total,
             totalExpense > 0 ? (double)c.Total / (double)totalExpense * 100 : 0)).ToList();
 
         // Daily trend
-        var dailyTrend = monthTransactions
+        var dailyTotals = await monthTransactions
             .Where(t => t.Type != TransactionType.Transfer)
             .GroupBy(t => t.TransactionDate.Date)
             .OrderBy(g => g.Key)
-            .Select(g => new DailyTrendDto(
-                g.Key.ToString("yyyy-MM-dd"),
-                g.Where(t => t.Type == TransactionType.Income).Sum(t => t.Amount),
-                g.Where(t => t.Type == TransactionType.Expense).Sum(t => t.Amount)))
-            .ToList();
+            .Select(g => new {
+                Date = g.Key,
+                Income = g.Sum(t => t.Type == TransactionType.Income ? t.Amount : 0m),
+                Expense = g.Sum(t => t.Type == TransactionType.Expense ? t.Amount : 0m)
+            })
+            .ToListAsync(cancellationToken);
+        var dailyTrend = dailyTotals.Select(d => new DailyTrendDto(
+            d.Date.ToString("yyyy-MM-dd"), d.Income, d.Expense)).ToList();
 
         return new DashboardSummaryDto(totalBalance, totalIncome, totalExpense, totalIncome - totalExpense,
             request.Month, request.Year, topCategories, dailyTrend);
@@ -88,11 +89,8 @@ public class GetMonthlyReportQueryHandler(
         var from = DateTime.UtcNow.AddMonths(-11);
         from = new DateTime(from.Year, from.Month, 1);
 
-        var transactions = await context.Transactions
+        return await context.Transactions
             .Where(t => t.UserId == userId && t.TransactionDate >= from && t.Type != TransactionType.Transfer)
-            .ToListAsync(cancellationToken);
-
-        return transactions
             .GroupBy(t => new { t.TransactionDate.Year, t.TransactionDate.Month })
             .OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month)
             .Select(g => new MonthlyReportDto(
@@ -100,7 +98,7 @@ public class GetMonthlyReportQueryHandler(
                 g.Where(t => t.Type == TransactionType.Income).Sum(t => t.Amount),
                 g.Where(t => t.Type == TransactionType.Expense).Sum(t => t.Amount),
                 g.Where(t => t.Type == TransactionType.Income).Sum(t => t.Amount) - g.Where(t => t.Type == TransactionType.Expense).Sum(t => t.Amount)))
-            .ToList();
+            .ToListAsync(cancellationToken);
     }
 }
 
@@ -117,19 +115,16 @@ public class GetCategoryExpenseReportQueryHandler(
         var from = new DateTime(request.Year, request.Month, 1);
         var to = from.AddMonths(1);
 
-        var transactions = await context.Transactions
-            .Include(t => t.Category)
+        var transactions = context.Transactions
             .Where(t => t.UserId == userId && t.TransactionDate >= from && t.TransactionDate < to
-                && t.Type == TransactionType.Expense && t.Category != null)
-            .ToListAsync(cancellationToken);
+                && t.Type == TransactionType.Expense && t.Category != null);
 
-        var totalExpense = transactions.Sum(t => t.Amount);
-
-        var expenseByCategory = transactions
+        var expenseByCategory = await transactions
             .GroupBy(t => new { t.Category!.Name, t.Category.Color, t.Category.Icon })
             .Select(g => new { g.Key.Name, g.Key.Color, g.Key.Icon, Total = g.Sum(x => x.Amount) })
             .OrderByDescending(x => x.Total)
-            .ToList();
+            .ToListAsync(cancellationToken);
+        var totalExpense = expenseByCategory.Sum(c => c.Total);
 
         return expenseByCategory.Select(c => new CategorySummaryDto(
             c.Name, c.Color, c.Icon, c.Total,

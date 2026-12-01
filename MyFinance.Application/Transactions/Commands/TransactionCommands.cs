@@ -110,6 +110,23 @@ public class DeleteTransactionCommandHandler(
             }
         }
 
+        // Use the original transaction month, not the month in which it is cancelled.
+        if (transaction.Type == TransactionType.Expense && transaction.CategoryId.HasValue)
+        {
+            var budget = await context.Budgets.FirstOrDefaultAsync(b =>
+                b.UserId == transaction.UserId && b.CategoryId == transaction.CategoryId
+                && b.Month == transaction.TransactionDate.Month
+                && b.Year == transaction.TransactionDate.Year, cancellationToken);
+
+            if (budget != null)
+                budget.SpentAmount = await context.Transactions
+                    .Where(t => t.UserId == transaction.UserId && t.Id != transaction.Id
+                        && t.Type == TransactionType.Expense && t.CategoryId == transaction.CategoryId
+                        && t.TransactionDate.Month == transaction.TransactionDate.Month
+                        && t.TransactionDate.Year == transaction.TransactionDate.Year)
+                    .SumAsync(t => t.Amount, cancellationToken);
+        }
+
         context.Transactions.Remove(transaction);
         await context.SaveChangesAsync(cancellationToken);
         return true;
